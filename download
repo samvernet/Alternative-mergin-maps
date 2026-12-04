@@ -1,0 +1,18 @@
+# Données utilisateur — ne JAMAIS publier (comptes, mots de passe hachés, photos)
+data/db.json
+data/db.json.tmp
+data/uploads/
+data/tilecache/
+
+# Node
+node_modules/
+npm-debug.log*
+
+# OS / éditeurs
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Temporaire
+*.tmp
