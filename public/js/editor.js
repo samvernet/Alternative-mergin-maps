@@ -176,7 +176,10 @@ function renderLayers() {
 
   for (const l of state.layers) {
     const hidden = state.hidden.has(l.id);
-    const count = featuresOfLayer(l.id).length;
+    const layerFeats = featuresOfLayer(l.id);
+    const count = layerFeats.length;
+    const updatedCount = l.geometry === 'polygon' ? layerFeats.filter((f) => f.isUpdated).length : 0;
+    const updColor = l.style?.updatedColor || (['#059669', '#16a34a', '#10b981', '#22c55e', '#15803d'].includes(String(l.style?.color || '').toLowerCase()) ? '#ea580c' : '#16a34a');
     const item = el('div', { class: 'layer-item' + (state.activeLayerId === l.id ? ' active' : '') + (hidden ? ' dim' : '') },
       el('div', { class: 'li-top' },
         el('span', { class: 'layer-swatch', style: `background:${esc(l.style?.color || '#0d9488')}` }),
@@ -213,6 +216,11 @@ function renderLayers() {
       ),
       el('div', { class: 'li-bottom' },
         el('span', { class: 'geo-badge' }, icon(GEO_ICON[l.geometry]), GEO_LABEL[l.geometry]),
+        l.geometry === 'polygon' && count > 0
+          ? el('span', { class: 'geo-badge geo-updated-badge', title: 'Polygones mis à jour' },
+            el('span', { class: 'updated-dot', style: `background:${esc(updColor)}` }),
+            `${updatedCount}/${count} mis à jour`)
+          : null,
         l.crs ? el('span', { class: 'geo-badge', text: l.crs, title: 'Système de coordonnées de référence' }) : null,
         el('span', { class: 'geo-badge', text: `${l.fields.length} champ(s)` }),
       ),
@@ -299,10 +307,12 @@ function layerModal(existing) {
   const isEdit = !!existing;
   let geometry = existing?.geometry || 'point';
   let color = existing?.style?.color || PALETTE[0];
+  let updatedColor = existing?.style?.updatedColor || '';
   let fields = existing ? existing.fields.map((f) => ({ ...f, options: f.options ? [...f.options] : undefined })) : [
     { id: 'nom', label: 'Nom', type: 'text', required: true },
   ];
 
+  let updatedColorField = null;
   const geoRow = el('div', { class: 'geo-choice' },
     ...['point', 'line', 'polygon'].map((g) => el('button', {
       class: 'geo-opt' + (g === geometry ? ' active' : ''),
@@ -311,6 +321,7 @@ function layerModal(existing) {
         geometry = g;
         geoRow.querySelectorAll('.geo-opt').forEach((b) => b.classList.remove('active'));
         e.currentTarget.classList.add('active');
+        if (updatedColorField) updatedColorField.hidden = geometry !== 'polygon';
       },
     }, icon(GEO_ICON[g]), GEO_LABEL[g])),
   );
@@ -326,6 +337,33 @@ function layerModal(existing) {
         e.currentTarget.classList.add('active');
       },
     })),
+  );
+
+  const updatedColorRow = el('div', { class: 'color-row' },
+    el('button', {
+      class: 'btn btn-mini ' + (!updatedColor ? 'btn-soft' : 'btn-ghost'),
+      type: 'button',
+      onClick: (e) => {
+        updatedColor = '';
+        updatedColorRow.querySelectorAll('.color-dot').forEach((b) => b.classList.remove('active'));
+        e.currentTarget.className = 'btn btn-mini btn-soft';
+      },
+    }, 'Auto'),
+    ...['#16a34a', '#2563eb', '#ea580c', '#7c3aed', '#db2777', '#d97706'].map((c) => el('button', {
+      class: 'color-dot' + (c === updatedColor ? ' active' : ''),
+      type: 'button', style: `background:${c}`, title: c,
+      onClick: (e) => {
+        updatedColor = c;
+        updatedColorRow.querySelectorAll('.color-dot').forEach((b) => b.classList.remove('active'));
+        const autoBtn = updatedColorRow.querySelector('button.btn');
+        if (autoBtn) autoBtn.className = 'btn btn-mini btn-ghost';
+        e.currentTarget.classList.add('active');
+      },
+    })),
+  );
+  updatedColorField = el('div', { class: 'field', hidden: geometry !== 'polygon' },
+    el('span', { text: 'Couleur si polygone mis à jour' }),
+    updatedColorRow,
   );
 
   const fieldsBox = el('div', { class: 'field-editor' });
@@ -383,6 +421,7 @@ function layerModal(existing) {
       el('label', { class: 'field' }, el('span', { text: 'Nom de la couche' }), nameIn),
       el('div', { class: 'field' }, el('span', { text: 'Type de géométrie' }), geoRow),
       el('div', { class: 'field' }, el('span', { text: 'Couleur' }), colorRow),
+      updatedColorField,
       isEdit ? el('div', { class: 'field' },
         el('span', { text: `Projection (SCR) : ${existing.crs || 'Non définie (WGS 84 par défaut)'}` }),
         el('button', {
@@ -414,14 +453,15 @@ function layerModal(existing) {
               ...(f.type === 'choice' ? { options: (f.options || []).map((o) => o.trim()).filter(Boolean) } : {}),
             }))
             .filter((f) => f.type !== 'choice' || f.options.length);
+          const extraUpdated = geometry === 'polygon' && updatedColor ? { updatedColor } : {};
           try {
             if (isEdit) {
-              await updateLayer(existing.id, { name, style: { color, ...(existing.geometry === 'point' ? { radius: existing.style?.radius } : { weight: existing.style?.weight, fillOpacity: existing.style?.fillOpacity }) }, fields: cleanFields });
+              await updateLayer(existing.id, { name, style: { color, ...extraUpdated, ...(existing.geometry === 'point' ? { radius: existing.style?.radius } : { weight: existing.style?.weight, fillOpacity: existing.style?.fillOpacity }) }, fields: cleanFields });
               toast('Couche mise à jour', 'ok');
             } else {
               await createLayer({
                 name, geometry,
-                style: geometry === 'point' ? { color, radius: 9 } : { color, weight: 3, fillOpacity: 0.18 },
+                style: geometry === 'point' ? { color, radius: 9 } : { color, ...extraUpdated, weight: 3, fillOpacity: 0.18 },
                 fields: cleanFields,
               });
               toast('Couche créée', 'ok');

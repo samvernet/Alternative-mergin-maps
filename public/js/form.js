@@ -34,8 +34,17 @@ export function initForm() {
       // Rafraîchir l'affichage avec la version serveur
       draft.properties = { ...f.properties };
       draft.geometry = f.geometry;
+      draft.isUpdated = !!f.isUpdated;
       draft.featureId = f.id;
       renderBody();
+      renderMeta(f);
+    } else if (evt?.changed && evt.changed.id === fid) {
+      draft.isUpdated = !!f.isUpdated;
+      const updIn = body.querySelector('[data-ff-updated]');
+      if (updIn && updIn.checked !== draft.isUpdated) {
+        updIn.checked = draft.isUpdated;
+        updIn.closest('.ff-updated-card')?.classList.toggle('is-updated', draft.isUpdated);
+      }
       renderMeta(f);
     }
   });
@@ -55,7 +64,7 @@ export function open(featureId) {
     geometry: JSON.parse(JSON.stringify(f.geometry)),
     originalGeometry: JSON.parse(JSON.stringify(f.geometry)),
     geoDirty: false,
-    properties: { ...f.properties }, photos: [], dirty: false,
+    properties: { ...f.properties }, isUpdated: !!f.isUpdated, photos: [], dirty: false,
   };
   conflict = null;
   selectFeature(f.id);
@@ -76,7 +85,7 @@ export function openDraft(layerId, geometry) {
   if (!layer || !canEdit()) return;
   draft = {
     mode: 'new', layerId, featureId: null,
-    geometry, properties: null, photos: [], dirty: true,
+    geometry, properties: null, isUpdated: false, photos: [], dirty: true,
   };
   conflict = null;
   revealPanel();
@@ -163,6 +172,7 @@ function renderBody() {
           onClick: () => {
             draft.properties = { ...conflict.properties };
             draft.geometry = JSON.parse(JSON.stringify(conflict.geometry));
+            draft.isUpdated = !!conflict.isUpdated;
             draft.dirty = false;
             conflict = null;
             renderBody();
@@ -174,6 +184,35 @@ function renderBody() {
         }, 'Écraser avec la mienne'),
       ),
     ));
+  }
+
+  // Case "Mis à jour" en temps réel (polygones)
+  if (layer.geometry === 'polygon') {
+    const updInput = el('input', {
+      type: 'checkbox',
+      checked: !!draft.isUpdated,
+      disabled: !canEdit(),
+      'data-ff-updated': '1',
+    });
+    const updCard = el('label', { class: 'ff-updated-card' + (draft.isUpdated ? ' is-updated' : '') },
+      el('div', { class: 'ff-updated-text' },
+        el('span', { class: 'ff-updated-title', text: 'Polygone mis à jour' }),
+        el('span', { class: 'ff-updated-sub', text: 'Synchronisé en temps réel avec les autres utilisateurs' }),
+      ),
+      el('span', { class: 'switch' }, updInput, el('span', { class: 'track' })),
+    );
+    updInput.addEventListener('change', async () => {
+      draft.isUpdated = updInput.checked;
+      updCard.classList.toggle('is-updated', draft.isUpdated);
+      if (draft.mode === 'edit' && canEdit()) {
+        const feat = await updateFeature(mapId(draft.featureId), { isUpdated: draft.isUpdated });
+        if (feat) renderMeta(feat);
+        toast(draft.isUpdated ? 'Polygone marqué comme mis à jour' : 'Marquage « mis à jour » retiré', 'ok');
+      } else {
+        draft.dirty = true;
+      }
+    });
+    body.append(updCard);
   }
 
   // Photos
@@ -319,7 +358,7 @@ async function save(force = false) {
   try {
     if (draft.mode === 'new') {
       const photos = draft.photos;
-      const feat = await createFeature(draft.layerId, draft.geometry, draft.properties);
+      const feat = await createFeature(draft.layerId, draft.geometry, draft.properties, draft.isUpdated);
       toast('Élément créé', 'ok');
       // Les photos partent après création (file d'attente ordonnée)
       for (const p of photos) {
@@ -329,7 +368,7 @@ async function save(force = false) {
       doClose();
     } else {
       const fid = mapId(draft.featureId);
-      const feat = await updateFeature(fid, { geometry: draft.geometry, properties: draft.properties });
+      const feat = await updateFeature(fid, { geometry: draft.geometry, properties: draft.properties, isUpdated: draft.isUpdated });
       draft.geoDirty = false;
       draft.originalGeometry = JSON.parse(JSON.stringify(draft.geometry));
       const photos = draft.photos;

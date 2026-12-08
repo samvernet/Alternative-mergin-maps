@@ -259,6 +259,19 @@ p { margin: 0; }
 .popup-props dd { margin: 0; font-weight: 500; text-align: right; word-break: break-word; }
 .popup-photos { display: flex; gap: 6px; margin-top: 9px; flex-wrap: wrap; }
 .popup-photos img { width: 52px; height: 52px; object-fit: cover; border-radius: 8px; cursor: zoom-in; border: 1px solid var(--line); }
+.popup-updated-row {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 10px;
+  padding: 8px 10px; border-radius: 10px; border: 1.5px solid var(--line);
+  background: var(--bg); font-size: 13px; font-weight: 650; color: var(--ink-soft);
+  cursor: pointer; user-select: none; transition: all .14s;
+}
+.popup-updated-row input { width: 16px; height: 16px; accent-color: #16a34a; cursor: pointer; margin: 0; }
+.popup-updated-row.is-updated { background: #f0fdf4; border-color: #86efac; color: #166534; }
+.popup-updated-badge {
+  display: inline-block; margin: 0 0 9px; padding: 4px 9px; border-radius: 8px;
+  font-size: 12px; font-weight: 650; background: var(--line-soft); color: var(--muted);
+}
+.popup-updated-badge.is-updated { background: #f0fdf4; color: #166534; border: 1px solid #86efac; }
 .popup-edit { margin-top: 10px; width: 100%; justify-content: center; }
 
 /* ---------- Toolbar dessin ---------- */
@@ -342,9 +355,10 @@ p { margin: 0; }
 .layer-actions { display: flex; gap: 2px; }
 .layer-actions .icon-btn { width: 28px; height: 28px; }
 .layer-actions .icon { width: 15px; height: 15px; }
-.layer-item .li-bottom { display: flex; align-items: center; justify-content: space-between; margin-top: 7px; padding-left: 24px; }
+.layer-item .li-bottom { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; margin-top: 7px; padding-left: 24px; }
 .geo-badge { font-size: 11px; font-weight: 600; color: var(--muted); display: flex; align-items: center; gap: 5px; }
 .geo-badge .icon { width: 13px; height: 13px; }
+.updated-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
 .layer-item.dim { opacity: .55; }
 .layer-item.dim .li-bottom { display: none; }
 .active-layer-hint { margin-top: 12px; font-size: 12px; color: var(--brand-dark); background: var(--brand-ghost); border: 1px dashed #99f6e4; padding: 8px 11px; border-radius: 10px; }
@@ -394,6 +408,17 @@ p { margin: 0; }
 .switch .track::after { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: transform .15s; box-shadow: var(--shadow-sm); }
 .switch input:checked + .track { background: var(--brand); }
 .switch input:checked + .track::after { transform: translateX(18px); }
+.ff-updated-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  background: var(--bg); border: 1.5px solid var(--line); border-radius: 11px;
+  padding: 10px 12px; margin-bottom: 14px; cursor: pointer; transition: all .15s;
+}
+.ff-updated-card.is-updated { background: #f0fdf4; border-color: #86efac; }
+.ff-updated-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ff-updated-title { font-size: 13px; font-weight: 700; color: var(--ink); }
+.ff-updated-card.is-updated .ff-updated-title { color: #166534; }
+.ff-updated-sub { font-size: 11px; color: var(--muted); }
+.ff-updated-card .switch input:checked + .track { background: #16a34a; }
 
 .conflict-banner { background: var(--warn-soft); border: 1px solid #fde68a; color: #92400e; border-radius: 10px; padding: 10px 12px; font-size: 12.5px; margin-bottom: 14px; display: flex; gap: 8px; align-items: flex-start; }
 .conflict-banner button { margin-top: 6px; }
@@ -485,6 +510,30 @@ p { margin: 0; }
   display: grid; place-items: center; font-size: 12.5px; font-weight: 800;
 }
 .mm-ghost { pointer-events: none; }
+.mm-poly-label-wrap { pointer-events: none !important; background: none !important; border: none !important; }
+.mm-poly-label {
+  display: inline-block;
+  transform: translate(-50%, -50%);
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, .92);
+  border: 1px solid rgba(15, 23, 42, .18);
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, .18);
+  pointer-events: none;
+}
+.mm-poly-label.updated {
+  background: rgba(240, 253, 244, .95);
+  border-color: #16a34a;
+  color: #14532d;
+}
 
 /* ---------- Responsive ---------- */
 @media (max-width: 900px) {

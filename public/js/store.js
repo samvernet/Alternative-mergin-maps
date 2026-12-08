@@ -282,6 +282,7 @@ async function runOp(op) {
         layerId: mapId(op.layerId),
         geometry: op.geometry,
         properties: op.properties,
+        isUpdated: !!op.isUpdated,
       });
       if (op.tmpId) {
         idMap.set(op.tmpId, r.feature.id);
@@ -292,11 +293,11 @@ async function runOp(op) {
       break;
     }
     case 'feature:update': {
-      const r = await api.patch(`/api/features/${mapId(op.id)}`, {
-        expectedVersion: op.expectedVersion,
-        geometry: op.geometry,
-        properties: op.properties,
-      });
+      const patch = { expectedVersion: op.expectedVersion };
+      if (op.geometry !== undefined) patch.geometry = op.geometry;
+      if (op.properties !== undefined) patch.properties = op.properties;
+      if (op.isUpdated !== undefined) patch.isUpdated = !!op.isUpdated;
+      const r = await api.patch(`/api/features/${mapId(op.id)}`, patch);
       const i = state.features.findIndex((f) => f.id === mapId(op.id));
       if (i >= 0) state.features[i] = r.feature;
       emit('features', { changed: r.feature });
@@ -443,32 +444,32 @@ export function startHeartbeat() {
 
 // --- Mutations (optimistes) ---------------------------------------------------
 
-export async function createFeature(layerId, geometry, properties) {
+export async function createFeature(layerId, geometry, properties, isUpdated = false) {
   const tmpId = 'tmp_' + Math.random().toString(36).slice(2, 10);
   const feat = {
     id: tmpId, projectId: state.project.id, layerId,
-    geometry, properties, version: 0, photos: [],
+    geometry, properties, isUpdated: !!isUpdated, version: 0, photos: [],
     createdBy: state.user.username, updatedBy: state.user.username,
     createdAt: Date.now(), updatedAt: Date.now(),
   };
   state.features.push(feat);
   emit('features', { changed: feat });
-  queue({ type: 'feature:create', tmpId, layerId, geometry, properties });
+  queue({ type: 'feature:create', tmpId, layerId, geometry, properties, isUpdated: !!isUpdated });
   return feat;
 }
 
-export async function updateFeature(id, { geometry, properties }) {
+export async function updateFeature(id, { geometry, properties, isUpdated } = {}) {
   const f = featureById(mapId(id));
-  const expectedVersion = f ? f.version : undefined;
-  const prev = { geometry: f.geometry, properties: { ...f.properties } };
-  if (geometry) f.geometry = geometry;
-  if (properties) f.properties = { ...f.properties, ...properties };
+  if (!f) return null;
+  const expectedVersion = f.version;
+  if (geometry !== undefined) f.geometry = geometry;
+  if (properties !== undefined) f.properties = { ...f.properties, ...properties };
+  if (isUpdated !== undefined) f.isUpdated = !!isUpdated;
   f.version = (f.version || 0) + 1;
   f.updatedAt = Date.now();
   f.updatedBy = state.user.username;
   emit('features', { changed: f });
-  queue({ type: 'feature:update', id, expectedVersion, geometry, properties });
-  void prev;
+  queue({ type: 'feature:update', id, expectedVersion, geometry, properties, isUpdated });
   return f;
 }
 

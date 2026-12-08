@@ -79,6 +79,9 @@ function sanitizeStyle(style, geometry) {
   const s = style && typeof style === 'object' ? style : {};
   const color = typeof s.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(s.color) ? s.color : '#0d9488';
   const out = { color };
+  if (typeof s.updatedColor === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(s.updatedColor)) {
+    out.updatedColor = s.updatedColor;
+  }
   if (geometry === 'point') {
     out.radius = Number.isFinite(+s.radius) ? Math.min(30, Math.max(3, +s.radius)) : 9;
   } else {
@@ -150,6 +153,7 @@ function featureOut(f) {
   return {
     id: f.id, projectId: f.projectId, layerId: f.layerId,
     geometry: f.geometry, properties: f.properties,
+    isUpdated: !!f.isUpdated,
     photos, version: f.version,
     createdBy: cu ? cu.username : '?', updatedBy: uu ? uu.username : '?',
     createdAt: f.createdAt, updatedAt: f.updatedAt,
@@ -791,7 +795,7 @@ on('POST', '/api/projects/:id/features', h(async (req, res, p) => {
   const properties = sanitizeProperties(b.properties, layer.fields);
   const f = {
     id: id('f'), projectId: project.id, layerId: layer.id,
-    geometry, properties, version: 1,
+    geometry, properties, isUpdated: !!b.isUpdated, version: 1,
     createdBy: user.id, updatedBy: user.id,
     createdAt: now(), updatedAt: now(),
     clientId: b.clientId ? String(b.clientId).slice(0, 60) : null,
@@ -819,10 +823,14 @@ on('PATCH', '/api/features/:id', h(async (req, res, p) => {
   }
   if (b.geometry !== undefined) f.geometry = sanitizeGeometry(b.geometry, layer.geometry);
   if (b.properties !== undefined) f.properties = sanitizeProperties(b.properties, layer.fields);
+  if (b.isUpdated !== undefined) f.isUpdated = !!b.isUpdated;
   f.version++;
   f.updatedAt = now();
   f.updatedBy = user.id;
-  const act = logActivity({ projectId: project.id, userId: user.id, action: 'feature:updated', label: layer.name, targetId: f.id });
+  const statusTag = b.isUpdated !== undefined && b.geometry === undefined && b.properties === undefined
+    ? `${layer.name} (${f.isUpdated ? 'mis à jour' : 'non mis à jour'})`
+    : layer.name;
+  const act = logActivity({ projectId: project.id, userId: user.id, action: 'feature:updated', label: statusTag, targetId: f.id });
   touchProject(project);
   broadcast(project.id, 'feature:updated', { feature: featureOut(f), activity: act }, user.id);
   json(res, 200, { feature: featureOut(f) });
