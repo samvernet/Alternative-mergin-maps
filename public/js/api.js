@@ -27,7 +27,8 @@ async function request(method, path, body, raw = false) {
   }
   let res;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 12000);
+  const isHeavy = raw || path.includes('/reproject') || path.includes('/snapshot');
+  const timer = setTimeout(() => ctrl.abort(), isHeavy ? 45000 : 15000);
   try {
     res = await fetch(path, { method, headers, body: payload, signal: ctrl.signal });
   } catch (e) {
@@ -39,8 +40,9 @@ async function request(method, path, body, raw = false) {
   if (raw) {
     if (!res.ok) {
       let msg = 'Erreur ' + res.status;
-      try { msg = (await res.json()).error || msg; } catch { /* ignore */ }
-      throw new ApiError(res.status, msg);
+      let errData = null;
+      try { errData = await res.json(); msg = errData.error || msg; } catch { /* ignore */ }
+      throw new ApiError(res.status, msg, errData);
     }
     return res;
   }

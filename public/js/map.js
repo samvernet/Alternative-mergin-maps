@@ -37,13 +37,16 @@ export function initMap(containerId) {
   ghostLayer = L.layerGroup().addTo(map);
 
   map.on('click', (e) => {
+    if (activePick && activePick.onClick(e.latlng)) return;
     if (window.__mmDrawing && window.__mmDrawing.onMapClick) window.__mmDrawing.onMapClick(e.latlng);
   });
   map.on('dblclick', (e) => {
+    if (activePick) { L.DomEvent.stopPropagation(e); return; }
     if (window.__mmDrawing && window.__mmDrawing.onMapDblClick) window.__mmDrawing.onMapDblClick(e.latlng);
     L.DomEvent.stopPropagation(e);
   });
   map.on('contextmenu', (e) => {
+    if (activePick) { activePick.cancel(); return; }
     if (window.__mmDrawing && window.__mmDrawing.onMapRightClick) window.__mmDrawing.onMapRightClick(e.latlng);
   });
   map.on('moveend', () => {
@@ -55,7 +58,13 @@ export function initMap(containerId) {
 
   on('layers', syncLayerGroups);
   on('features', syncFeatures);
-  on('snapshot', () => { syncLayerGroups(); syncFeatures(); fitAll(); });
+  on('snapshot', () => {
+    clearVertices();
+    map.closePopup();
+    syncLayerGroups();
+    syncFeatures();
+    fitAll();
+  });
   on('presence', syncPresence);
   on('select', syncSelection);
   on('feature:closed', () => clearVertices());
@@ -119,6 +128,11 @@ function buildLayerFor(f) {
   else if (f.geometry.type === 'Polygon') lyr = L.polygon(f.geometry.coordinates.map(lineToLatLngs), shapeStyle(layer));
   else return null;
   lyr.on('click', (e) => {
+    if (activePick) {
+      L.DomEvent.stopPropagation(e);
+      activePick.onClick(e.latlng);
+      return;
+    }
     if (window.__mmDrawing && window.__mmDrawing.consumeClick) {
       if (window.__mmDrawing.consumeClick(e)) return;
     }
@@ -368,6 +382,62 @@ export function fitAll() {
   }
   if (group.getLayers().length) map.fitBounds(group.getBounds().pad(0.15), { maxZoom: 16 });
 }
+
+export function fitLayer(layerId) {
+  if (!map) return;
+  const feats = state.features.filter((f) => f.layerId === layerId);
+  if (!feats.length) return;
+  const group = L.featureGroup();
+  for (const f of feats) {
+    const lyr = featureLayers.get(f.id);
+    if (lyr) group.addLayer(lyr);
+  }
+  if (group.getLayers().length) map.fitBounds(group.getBounds().pad(0.15), { maxZoom: 17 });
+}
+window.__mmFitLayer = fitLayer;
+
+let activePick = null;
+window.__mmPickPoint = (label, onPicked, onCancel) => {
+  if (!map) return;
+  if (activePick) activePick.cancel(true);
+  const mapEl = map.getContainer();
+  mapEl.style.cursor = 'crosshair';
+
+  const banner = el('div', { class: 'draw-hint', style: 'z-index:2500' },
+    el('span', { text: label || 'Cliquez sur la carte à l\'emplacement exact voulu' }),
+    el('button', {
+      class: 'hint-finish',
+      style: 'background:rgba(255,255,255,.2)',
+      type: 'button',
+      onClick: () => activePick && activePick.cancel(),
+    }, 'Annuler'),
+  );
+  document.getElementById('view-editor')?.append(banner);
+
+  const onKey = (ev) => {
+    if (ev.key === 'Escape' && activePick) activePick.cancel();
+  };
+  document.addEventListener('keydown', onKey);
+
+  const cleanup = () => {
+    mapEl.style.cursor = '';
+    banner.remove();
+    document.removeEventListener('keydown', onKey);
+    activePick = null;
+  };
+
+  activePick = {
+    onClick: (latlng) => {
+      cleanup();
+      onPicked && onPicked({ lng: latlng.lng, lat: latlng.lat });
+      return true;
+    },
+    cancel: (silent = false) => {
+      cleanup();
+      if (!silent) onCancel && onCancel();
+    },
+  };
+};
 
 export function getFeatureLayer(id) { return featureLayers.get(id) || null; }
 

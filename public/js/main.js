@@ -1,7 +1,7 @@
 // Point d'entrée : authentification, liste des projets, routage, éditeur.
 import { api, setToken, getToken, clearToken } from './api.js';
 import { state, openProject, closeProject, startHeartbeat, on, pendingCount } from './store.js';
-import { el, toast, openModal, closeModal, confirmModal, initials, timeAgo } from './ui.js';
+import { el, icon, toast, openModal, closeModal, confirmModal, initials, timeAgo } from './ui.js';
 import { initMap } from './map.js';
 import { initDrawing } from './drawing.js';
 import { initForm } from './form.js';
@@ -272,8 +272,134 @@ async function createDemo() {
   } catch (e) { toast(e.message, 'err'); }
 }
 
+function buildCrsPicker() {
+  const sel = el('select', {},
+    el('option', { value: 'auto', text: 'Détection automatique (fichier)' }),
+    el('option', { value: 'EPSG:4326', text: 'EPSG:4326 — WGS 84 (GPS)' }),
+    el('option', { value: 'EPSG:2154', text: 'EPSG:2154 — RGF93 / Lambert-93 (France)' }),
+    el('option', { value: 'EPSG:3857', text: 'EPSG:3857 — Web Mercator' }),
+    el('option', { value: 'EPSG:27563', text: 'EPSG:27563 — NTF Lambert zone III (Sud, Y ~ 100 000 m)' }),
+    el('option', { value: 'EPSG:27573', text: 'EPSG:27573 — NTF Lambert III Carto (Sud, Y ~ 3 100 000 m)' }),
+    el('option', { value: 'EPSG:27562', text: 'EPSG:27562 — NTF Lambert zone II (Y ~ 100 000–500 000 m)' }),
+    el('option', { value: 'EPSG:27572', text: 'EPSG:27572 — NTF Lambert II étendu (Y ~ 1 800 000–2 500 000 m)' }),
+    el('option', { value: 'EPSG:3942', text: 'EPSG:3942 — RGF93 / CC42 (Corse)' }),
+    el('option', { value: 'EPSG:3943', text: 'EPSG:3943 — RGF93 / CC43 (Var, Alpes-Maritimes, Sud)' }),
+    el('option', { value: 'EPSG:3944', text: 'EPSG:3944 — RGF93 / CC44' }),
+    el('option', { value: 'EPSG:3945', text: 'EPSG:3945 — RGF93 / CC45' }),
+    el('option', { value: 'EPSG:3946', text: 'EPSG:3946 — RGF93 / CC46' }),
+    el('option', { value: 'EPSG:3947', text: 'EPSG:3947 — RGF93 / CC47' }),
+    el('option', { value: 'EPSG:3948', text: 'EPSG:3948 — RGF93 / CC48' }),
+    el('option', { value: 'EPSG:3949', text: 'EPSG:3949 — RGF93 / CC49' }),
+    el('option', { value: 'EPSG:3950', text: 'EPSG:3950 — RGF93 / CC50' }),
+    el('option', { value: 'EPSG:32631', text: 'EPSG:32631 — UTM zone 31N' }),
+    el('option', { value: 'EPSG:32632', text: 'EPSG:32632 — UTM zone 32N' }),
+    el('option', { value: 'EPSG:2056', text: 'EPSG:2056 — CH1903+ / LV95 (Suisse)' }),
+    el('option', { value: 'EPSG:31370', text: 'EPSG:31370 — Belge 1972 / Lambert 72' }),
+    el('option', { value: 'custom', text: 'Autre code EPSG…' }),
+  );
+  const customIn = el('input', { type: 'text', placeholder: 'ex. EPSG:27582 ou 2975', maxlength: 24, style: 'margin-top:6px', hidden: true });
+  sel.addEventListener('change', () => {
+    customIn.hidden = sel.value !== 'custom';
+    if (!customIn.hidden) customIn.focus();
+  });
+  const wrap = el('div', { class: 'field' }, el('span', { text: 'Projection source (SCR)' }), sel, customIn);
+  return {
+    wrap,
+    sel,
+    getCrs: () => (sel.value === 'custom' ? customIn.value.trim() : sel.value === 'auto' ? '' : sel.value),
+  };
+}
+
+function importProjectModal() {
+  let chosenFile = null;
+  const nameIn = el('input', { type: 'text', placeholder: 'Nom automatique depuis le fichier', maxlength: 80 });
+  const fileIn = el('input', { type: 'file', accept: '.gpkg,.geojson,.json,.qgz,.qgs', hidden: true });
+  const dropTitle = el('span', { class: 'import-drop-title', text: 'Choisir un fichier (.gpkg, .geojson, .qgz, .qgs)' });
+  const dropSub = el('span', { class: 'import-drop-sub', text: 'ou glissez-déposez ici · max 50 Mo' });
+  const drop = el('div', { class: 'import-drop', tabindex: '0', role: 'button' }, icon('upload'), dropTitle, dropSub, fileIn);
+  const crs = buildCrsPicker();
+  const errBox = el('div', { class: 'auth-error', hidden: true });
+
+  const pickFile = (file) => {
+    if (!file) return;
+    chosenFile = file;
+    dropTitle.textContent = file.name;
+    dropSub.textContent = `${(file.size / 1024).toFixed(1)} Ko`;
+    if (!nameIn.value.trim()) {
+      nameIn.value = file.name.replace(/\.(gpkg|geojson|json|qgz|qgs)$/i, '').slice(0, 80);
+    }
+    errBox.hidden = true;
+  };
+
+  drop.addEventListener('click', () => fileIn.click());
+  drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileIn.click(); } });
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('drag'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('drag'));
+  drop.addEventListener('drop', (e) => {
+    e.preventDefault();
+    drop.classList.remove('drag');
+    if (e.dataTransfer?.files?.[0]) pickFile(e.dataTransfer.files[0]);
+  });
+  fileIn.addEventListener('change', () => { if (fileIn.files?.[0]) pickFile(fileIn.files[0]); });
+
+  const submitBtn = el('button', {
+    class: 'btn btn-primary',
+    onClick: async () => {
+      if (!chosenFile) { toast('Sélectionnez un fichier à importer', 'warn'); return; }
+      submitBtn.disabled = true;
+      const oldLabel = submitBtn.textContent;
+      submitBtn.textContent = 'Importation…';
+      errBox.hidden = true;
+      try {
+        const qs = new URLSearchParams({ filename: chosenFile.name });
+        if (nameIn.value.trim()) qs.set('name', nameIn.value.trim());
+        const chosenCrs = crs.getCrs();
+        if (chosenCrs) qs.set('crs', chosenCrs);
+        const res = await api.postRaw('/api/projects/import?' + qs.toString(), chosenFile);
+        const r = await res.json();
+        closeModal();
+        toast(`Projet importé : ${r.stats.layers} couche(s), ${r.stats.features} élément(s)`, 'ok', 5000);
+        if (r.warnings?.length) toast(r.warnings[0], 'warn', 7000);
+        location.hash = '#/p/' + r.projectId;
+      } catch (e) {
+        errBox.textContent = e.message || 'Échec de l\'import';
+        errBox.hidden = false;
+        if (e.data?.needsCrs) crs.sel.focus();
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = oldLabel;
+      }
+    },
+  }, 'Importer et créer');
+
+  openModal({
+    title: 'Importer depuis QGIS / GeoPackage / GeoJSON',
+    body: [
+      drop,
+      el('label', { class: 'field' }, el('span', { text: 'Nom du projet (optionnel)' }), nameIn),
+      crs.wrap,
+      errBox,
+      el('div', { class: 'import-hint' },
+        el('b', { text: 'Formats QGIS supportés : ' }),
+        el('b', { text: '.gpkg' }),
+        ' (GeoPackage), ',
+        el('b', { text: '.geojson' }),
+        ' et ',
+        el('b', { text: '.qgz / .qgs' }),
+        '. La reprojection vers WGS84 est automatique si le SCR est présent dans le fichier ; sinon, choisissez la projection d\'origine ci-dessus (ex. EPSG:2154 Lambert-93).',
+      ),
+    ],
+    footer: [
+      el('button', { class: 'btn btn-ghost', onClick: closeModal }, 'Annuler'),
+      submitBtn,
+    ],
+  });
+}
+
 document.getElementById('btn-new-project').addEventListener('click', newProjectModal);
 document.getElementById('btn-new-project-empty').addEventListener('click', newProjectModal);
+document.getElementById('btn-import-project').addEventListener('click', importProjectModal);
+document.getElementById('btn-import-project-empty').addEventListener('click', importProjectModal);
 document.getElementById('btn-join').addEventListener('click', joinProjectModal);
 document.getElementById('btn-demo').addEventListener('click', createDemo);
 document.getElementById('btn-demo-empty').addEventListener('click', createDemo);

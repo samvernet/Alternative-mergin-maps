@@ -1,7 +1,7 @@
 // Éditeur de projet : topbar, panneaux couches/activité, partage, paramètres.
 import {
   state, on, layerById, featuresOfLayer, canEdit, activeLayer,
-  createLayer, updateLayer, deleteLayer, loadSnapshot, closeProject,
+  createLayer, updateLayer, deleteLayer, reprojectLayer, getReprojectHistory, loadSnapshot, closeProject,
 } from './store.js';
 import { api } from './api.js';
 import { el, icon, esc, timeAgo, toast, openModal, closeModal, confirmModal, initials } from './ui.js';
@@ -47,6 +47,7 @@ export function initEditor() {
   });
 
   document.getElementById('btn-add-layer').addEventListener('click', () => layerModal(null));
+  document.getElementById('btn-import-layer').addEventListener('click', importLayerModal);
   document.getElementById('btn-share').addEventListener('click', shareModal);
   document.getElementById('menu-activity-mobile').addEventListener('click', () => {
     showPanel('activity');
@@ -192,6 +193,10 @@ function renderLayers() {
             },
           }, icon(hidden ? 'eye-off' : 'eye')),
           canEdit() ? el('button', {
+            class: 'icon-btn', title: 'Modifier le SCR / Repositionner',
+            onClick: (e) => { e.stopPropagation(); reprojectLayerModal(l); },
+          }, icon('target')) : null,
+          canEdit() ? el('button', {
             class: 'icon-btn', title: 'Modifier la couche',
             onClick: (e) => { e.stopPropagation(); layerModal(l); },
           }, icon('edit')) : null,
@@ -208,6 +213,7 @@ function renderLayers() {
       ),
       el('div', { class: 'li-bottom' },
         el('span', { class: 'geo-badge' }, icon(GEO_ICON[l.geometry]), GEO_LABEL[l.geometry]),
+        l.crs ? el('span', { class: 'geo-badge', text: l.crs, title: 'Système de coordonnées de référence' }) : null,
         el('span', { class: 'geo-badge', text: `${l.fields.length} champ(s)` }),
       ),
     );
@@ -233,12 +239,14 @@ function renderLayers() {
   }
   const addBtn = document.getElementById('btn-add-layer');
   if (addBtn) addBtn.style.display = canEdit() ? '' : 'none';
+  const importBtn = document.getElementById('btn-import-layer');
+  if (importBtn) importBtn.style.display = canEdit() ? '' : 'none';
 }
 
 // --- Activité ------------------------------------------------------------------
 
 const ACT_ICONS = {
-  'project:created': 'folder', 'layer:created': 'layers', 'layer:updated': 'edit', 'layer:deleted': 'trash',
+  'project:created': 'folder', 'layer:created': 'layers', 'layer:updated': 'edit', 'layer:reprojected': 'target', 'layer:deleted': 'trash',
   'feature:created': 'point', 'feature:updated': 'edit', 'feature:deleted': 'trash',
   'photo:added': 'camera', 'photo:removed': 'trash',
   'member:added': 'users', 'member:removed': 'users', 'member:joined': 'users', 'member:left': 'users',
@@ -270,6 +278,7 @@ function describeActivity(a) {
     case 'project:created': return `${who} a créé le projet${label}`;
     case 'layer:created': return `${who} a créé la couche${label}`;
     case 'layer:updated': return `${who} a modifié la couche${label}`;
+    case 'layer:reprojected': return `${who} a modifié le SCR de${label}`;
     case 'layer:deleted': return `${who} a supprimé la couche${label}`;
     case 'feature:created': return `${who} a ajouté un élément dans${label}`;
     case 'feature:updated': return `${who} a modifié un élément de${label}`;
@@ -374,6 +383,15 @@ function layerModal(existing) {
       el('label', { class: 'field' }, el('span', { text: 'Nom de la couche' }), nameIn),
       el('div', { class: 'field' }, el('span', { text: 'Type de géométrie' }), geoRow),
       el('div', { class: 'field' }, el('span', { text: 'Couleur' }), colorRow),
+      isEdit ? el('div', { class: 'field' },
+        el('span', { text: `Projection (SCR) : ${existing.crs || 'Non définie (WGS 84 par défaut)'}` }),
+        el('button', {
+          class: 'btn btn-soft btn-mini',
+          type: 'button',
+          style: 'align-self:flex-start',
+          onClick: () => { closeModal(); reprojectLayerModal(existing); },
+        }, icon('target'), ' Modifier le SCR / Repositionner'),
+      ) : null,
       el('div', { class: 'field' },
         el('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px' },
           el('span', { text: 'Champs du formulaire', style: 'font-size:12.5px;font-weight:600;color:var(--ink-soft)' }),
@@ -414,6 +432,481 @@ function layerModal(existing) {
           }
         },
       }, isEdit ? 'Enregistrer' : 'Créer la couche'),
+    ],
+  });
+}
+
+const CRS_OPTIONS = [
+  ['EPSG:4326', 'EPSG:4326 — WGS 84 (GPS)'],
+  ['EPSG:2154', 'EPSG:2154 — RGF93 / Lambert-93 (France)'],
+  ['EPSG:3857', 'EPSG:3857 — Web Mercator'],
+  ['EPSG:27563', 'EPSG:27563 — NTF Lambert zone III (Sud, Y ~ 100 000 m)'],
+  ['EPSG:27573', 'EPSG:27573 — NTF Lambert III Carto (Sud, Y ~ 3 100 000 m)'],
+  ['EPSG:27562', 'EPSG:27562 — NTF Lambert zone II (Y ~ 100 000–500 000 m)'],
+  ['EPSG:27572', 'EPSG:27572 — NTF Lambert II étendu (Y ~ 1 800 000–2 500 000 m)'],
+  ['EPSG:3942', 'EPSG:3942 — RGF93 / CC42 (Corse)'],
+  ['EPSG:3943', 'EPSG:3943 — RGF93 / CC43 (Var, Alpes-Maritimes, Sud)'],
+  ['EPSG:3944', 'EPSG:3944 — RGF93 / CC44'],
+  ['EPSG:3945', 'EPSG:3945 — RGF93 / CC45'],
+  ['EPSG:3946', 'EPSG:3946 — RGF93 / CC46'],
+  ['EPSG:3947', 'EPSG:3947 — RGF93 / CC47'],
+  ['EPSG:3948', 'EPSG:3948 — RGF93 / CC48'],
+  ['EPSG:3949', 'EPSG:3949 — RGF93 / CC49'],
+  ['EPSG:3950', 'EPSG:3950 — RGF93 / CC50'],
+  ['EPSG:32631', 'EPSG:32631 — UTM zone 31N'],
+  ['EPSG:32632', 'EPSG:32632 — UTM zone 32N'],
+  ['EPSG:2056', 'EPSG:2056 — CH1903+ / LV95 (Suisse)'],
+  ['EPSG:31370', 'EPSG:31370 — Belge 1972 / Lambert 72'],
+];
+
+function buildCrsPicker({ label = 'Projection source (SCR)', includeAuto = true, defaultValue = 'auto' } = {}) {
+  const opts = [];
+  if (includeAuto) opts.push(el('option', { value: 'auto', text: 'Détection automatique (fichier)' }));
+  for (const [val, txt] of CRS_OPTIONS) {
+    opts.push(el('option', { value: val, text: txt }));
+  }
+  opts.push(el('option', { value: 'custom', text: 'Autre code EPSG…' }));
+
+  const sel = el('select', {}, ...opts);
+  const customIn = el('input', { type: 'text', placeholder: 'ex. EPSG:27582 ou 2975', maxlength: 24, style: 'margin-top:6px', hidden: true });
+
+  const knownVals = new Set(CRS_OPTIONS.map(([v]) => v));
+  if (defaultValue && defaultValue !== 'auto') {
+    const up = String(defaultValue).toUpperCase();
+    if (knownVals.has(up)) {
+      sel.value = up;
+    } else {
+      sel.value = 'custom';
+      customIn.hidden = false;
+      customIn.value = defaultValue;
+    }
+  } else if (!includeAuto) {
+    sel.value = 'EPSG:4326';
+  }
+
+  sel.addEventListener('change', () => {
+    customIn.hidden = sel.value !== 'custom';
+    if (!customIn.hidden) customIn.focus();
+  });
+  const wrap = el('div', { class: 'field' }, el('span', { text: label }), sel, customIn);
+  return {
+    wrap,
+    sel,
+    getCrs: () => (sel.value === 'custom' ? customIn.value.trim() : sel.value === 'auto' ? '' : sel.value),
+  };
+}
+
+function featureFirstCoord(f) {
+  const g = f?.geometry;
+  if (!g) return null;
+  let pt = null;
+  if (g.type === 'Point') pt = g.coordinates;
+  else if (g.type === 'LineString') pt = g.coordinates?.[0];
+  else if (g.type === 'Polygon') pt = g.coordinates?.[0]?.[0];
+  if (Array.isArray(pt) && pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
+    return [pt[0], pt[1]];
+  }
+  return null;
+}
+
+function featureLabel(f, layer, idx) {
+  const props = f.properties || {};
+  const preferred = (layer.fields || []).find((fd) => /nom|name|etab|adresse|voie|label|titre|id/i.test(fd.label || fd.id));
+  const val = (preferred && props[preferred.id]) || Object.values(props).find((v) => v !== null && v !== undefined && String(v).trim() !== '');
+  const txt = val ? String(val).trim().slice(0, 42) : `Élément #${idx + 1}`;
+  return `#${idx + 1} · ${txt}`;
+}
+
+function reprojectLayerModal(layer, preset = null) {
+  if (!canEdit()) return;
+  const feats = featuresOfLayer(layer.id);
+  const currentCrs = layer.crs || 'EPSG:4326';
+  let activeTab = preset?.tab || 'align';
+
+  // Liste des éléments utilisables comme point de repère
+  const candidates = [];
+  if (state.selectedId) {
+    const selIdx = feats.findIndex((f) => f.id === state.selectedId);
+    if (selIdx >= 0 && featureFirstCoord(feats[selIdx])) {
+      candidates.push({ f: feats[selIdx], idx: selIdx, selected: true });
+    }
+  }
+  for (let i = 0; i < feats.length && candidates.length < 40; i++) {
+    if (candidates.some((c) => c.f.id === feats[i].id)) continue;
+    if (featureFirstCoord(feats[i])) candidates.push({ f: feats[i], idx: i, selected: false });
+  }
+
+  const refSel = el('select', {},
+    ...(candidates.length
+      ? candidates.map((c) => el('option', {
+        value: c.f.id,
+        text: (c.selected ? '★ Sélectionné — ' : '') + featureLabel(c.f, layer, c.idx),
+      }))
+      : [el('option', { value: '', text: 'Aucun élément géolocalisé' })]),
+  );
+  if (preset?.refFeatureId && candidates.some((c) => c.f.id === preset.refFeatureId)) {
+    refSel.value = preset.refFeatureId;
+  }
+
+  const getRefCoord = () => {
+    const f = feats.find((x) => x.id === refSel.value) || candidates[0]?.f;
+    return f ? featureFirstCoord(f) : null;
+  };
+
+  const refCoordInfo = el('div', { class: 'muted small', style: 'margin-top:4px' });
+  const updateRefInfo = () => {
+    const pt = getRefCoord();
+    refCoordInfo.textContent = pt
+      ? `Position actuelle sur la carte : Lon ${pt[0].toFixed(6)}, Lat ${pt[1].toFixed(6)}`
+      : 'Aucune coordonnée dans cette couche.';
+  };
+  refSel.addEventListener('change', updateRefInfo);
+  updateRefInfo();
+
+  // Onglet 1 : Aligner sur QGIS / Déplacer
+  const targetCrsPicker = buildCrsPicker({
+    label: 'SCR des coordonnées saisies ci-dessous',
+    includeAuto: false,
+    defaultValue: preset?.targetCrs || 'EPSG:4326',
+  });
+  const targetXIn = el('input', {
+    type: 'text',
+    inputmode: 'decimal',
+    value: preset?.targetX ?? '',
+    placeholder: 'ex. 6.53160',
+  });
+  const targetYIn = el('input', {
+    type: 'text',
+    inputmode: 'decimal',
+    value: preset?.targetY ?? '',
+    placeholder: 'ex. 43.17270',
+  });
+  const targetXLabel = el('span', { text: 'Longitude / X cible (Est)' });
+  const targetYLabel = el('span', { text: 'Latitude / Y cible (Nord)' });
+  const syncTargetPlaceholders = () => {
+    const c = targetCrsPicker.getCrs();
+    if (c === 'EPSG:4326') {
+      targetXLabel.textContent = 'Longitude cible (WGS84, Est)';
+      targetYLabel.textContent = 'Latitude cible (WGS84, Nord)';
+      targetXIn.placeholder = 'ex. 6.53160';
+      targetYIn.placeholder = 'ex. 43.17270';
+    } else {
+      targetXLabel.textContent = `Coordonnée X (${c})`;
+      targetYLabel.textContent = `Coordonnée Y (${c})`;
+      targetXIn.placeholder = 'ex. 987314';
+      targetYIn.placeholder = 'ex. 6236812';
+    }
+  };
+  targetCrsPicker.sel.addEventListener('change', syncTargetPlaceholders);
+  syncTargetPlaceholders();
+
+  const pickOnMapBtn = el('button', {
+    class: 'btn btn-soft btn-mini',
+    type: 'button',
+    style: 'margin-bottom:10px',
+    onClick: () => {
+      const saved = {
+        tab: 'align',
+        refFeatureId: refSel.value,
+        offsetX: dxIn.value,
+        offsetY: dyIn.value,
+      };
+      closeModal();
+      if (window.__mmPickPoint) {
+        window.__mmPickPoint(
+          'Cliquez sur la carte à l\'emplacement exact où doit se trouver le point de repère',
+          (ll) => {
+            reprojectLayerModal(layer, {
+              ...saved,
+              targetCrs: 'EPSG:4326',
+              targetX: ll.lng.toFixed(6),
+              targetY: ll.lat.toFixed(6),
+            });
+          },
+          () => { reprojectLayerModal(layer, saved); },
+        );
+      }
+    },
+  }, icon('target'), ' Pointer l\'emplacement sur la carte');
+
+  const dxIn = el('input', { type: 'number', step: '0.5', value: preset?.offsetX ?? '0', placeholder: '0' });
+  const dyIn = el('input', { type: 'number', step: '0.5', value: preset?.offsetY ?? '0', placeholder: '0' });
+
+  const alignPanel = el('div', {},
+    el('div', { class: 'field' },
+      el('span', { text: '1. Point de repère sur la couche' }),
+      refSel,
+      refCoordInfo,
+    ),
+    el('div', { style: 'border-top:1px solid var(--line-soft);padding-top:12px;margin-top:4px' },
+      el('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px' },
+        el('span', { style: 'font-size:12.5px;font-weight:600;color:var(--ink-soft)', text: '2. Nouvelle position voulue (QGIS ou carte)' }),
+      ),
+      pickOnMapBtn,
+      targetCrsPicker.wrap,
+      el('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:10px' },
+        el('label', { class: 'field' }, targetXLabel, targetXIn),
+        el('label', { class: 'field' }, targetYLabel, targetYIn),
+      ),
+    ),
+    el('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:10px;border-top:1px solid var(--line-soft);padding-top:12px' },
+      el('label', { class: 'field' }, el('span', { text: 'Ou décalage Est / Ouest (m)' }), dxIn),
+      el('label', { class: 'field' }, el('span', { text: 'Décalage Nord / Sud (m)' }), dyIn),
+    ),
+    el('div', { class: 'import-hint' },
+      el('b', { text: 'Depuis QGIS : ' }),
+      'placez le curseur sur le même coin de parcelle dans QGIS, relevez ses coordonnées X et Y (ou Lon/Lat), choisissez le SCR correspondant ci-dessus puis collez-les — ou cliquez simplement sur la carte avec le bouton ci-dessus.',
+    ),
+  );
+
+  // Onglet 2 : Changer de SCR (uniquement si mauvaise projection à l'import)
+  const fromPicker = buildCrsPicker({
+    label: 'SCR erroné actuellement supposé',
+    includeAuto: false,
+    defaultValue: currentCrs,
+  });
+  const toPicker = buildCrsPicker({
+    label: 'Vrai SCR d\'origine dans QGIS',
+    includeAuto: false,
+    defaultValue: currentCrs === 'EPSG:4326' ? 'EPSG:2154' : currentCrs,
+  });
+  const crsPanel = el('div', { hidden: activeTab !== 'crs' },
+    fromPicker.wrap,
+    toPicker.wrap,
+    el('div', { class: 'import-hint' },
+      el('b', { text: 'Quand utiliser cet onglet ? ' }),
+      'Uniquement si votre couche est à des centaines de kilomètres du bon endroit parce que le fichier a été interprété avec une mauvaise projection à l\'import. Pour un décalage local de quelques mètres, utilisez l\'onglet « Aligner / Déplacer ».',
+    ),
+  );
+
+  if (activeTab === 'crs') alignPanel.hidden = true;
+
+  const tabAlign = el('button', {
+    class: 'reproj-tab' + (activeTab === 'align' ? ' active' : ''),
+    type: 'button',
+    onClick: () => {
+      activeTab = 'align';
+      tabAlign.classList.add('active');
+      tabCrs.classList.remove('active');
+      alignPanel.hidden = false;
+      crsPanel.hidden = true;
+      errBox.hidden = true;
+    },
+  }, 'Aligner / Déplacer');
+
+  const tabCrs = el('button', {
+    class: 'reproj-tab' + (activeTab === 'crs' ? ' active' : ''),
+    type: 'button',
+    onClick: () => {
+      activeTab = 'crs';
+      tabCrs.classList.add('active');
+      tabAlign.classList.remove('active');
+      crsPanel.hidden = false;
+      alignPanel.hidden = true;
+      errBox.hidden = true;
+    },
+  }, 'Changer de SCR');
+
+  const errBox = el('div', { class: 'auth-error', style: 'margin-top:10px', hidden: true });
+
+  // Barre historique (Annuler / Revenir à l'origine)
+  const historyBox = el('div', { class: 'reproj-history', hidden: true });
+  const runHistoryAction = async (action, label) => {
+    errBox.hidden = true;
+    try {
+      const r = await reprojectLayer(layer.id, { action });
+      closeModal();
+      window.__mmFitLayer && window.__mmFitLayer(layer.id);
+      toast(`${label} (${r.updatedCount} élément(s))`, 'ok', 4500);
+    } catch (e) {
+      errBox.textContent = e.message || 'Impossible de restaurer la position';
+      errBox.hidden = false;
+    }
+  };
+  getReprojectHistory(layer.id).then((h) => {
+    if (!h?.hasPrevious && !h?.hasOriginal) return;
+    historyBox.hidden = false;
+    if (h.hasPrevious) {
+      historyBox.append(el('button', {
+        class: 'btn btn-mini btn-ghost',
+        type: 'button',
+        onClick: () => runHistoryAction('undo', 'Dernier déplacement annulé'),
+      }, '↩ Annuler le dernier déplacement'));
+    }
+    if (h.hasOriginal) {
+      historyBox.append(el('button', {
+        class: 'btn btn-mini btn-ghost',
+        type: 'button',
+        onClick: () => runHistoryAction('restore_original', 'Position d\'origine restaurée'),
+      }, '⟲ Revenir à la position d\'origine'));
+    }
+  }).catch(() => {});
+
+  const submitBtn = el('button', {
+    class: 'btn btn-primary',
+    onClick: async () => {
+      errBox.hidden = true;
+      let payload;
+      if (activeTab === 'align') {
+        const tx = targetXIn.value.trim().replace(',', '.');
+        const ty = targetYIn.value.trim().replace(',', '.');
+        const offsetX = parseFloat(dxIn.value || '0') || 0;
+        const offsetY = parseFloat(dyIn.value || '0') || 0;
+        const hasCoords = tx !== '' || ty !== '';
+        if (hasCoords && (tx === '' || ty === '')) {
+          errBox.textContent = 'Renseignez les deux coordonnées cibles (X/Lon et Y/Lat), ou laissez-les vides pour n\'utiliser que le décalage en mètres.';
+          errBox.hidden = false;
+          return;
+        }
+        if (!hasCoords && !offsetX && !offsetY) {
+          errBox.textContent = 'Indiquez des coordonnées cibles (ou cliquez sur la carte) ou saisissez un décalage en mètres.';
+          errBox.hidden = false;
+          return;
+        }
+        payload = {
+          mode: 'align',
+          sourcePoint: getRefCoord(),
+          ...(hasCoords ? { targetX: tx, targetY: ty, targetCrs: targetCrsPicker.getCrs() } : {}),
+          offsetX,
+          offsetY,
+        };
+      } else {
+        const fromCrs = fromPicker.getCrs();
+        const toCrs = toPicker.getCrs();
+        if (!fromCrs || !toCrs) {
+          errBox.textContent = 'Veuillez renseigner les deux codes EPSG.';
+          errBox.hidden = false;
+          return;
+        }
+        payload = { mode: 'crs', fromCrs, toCrs };
+      }
+
+      submitBtn.disabled = true;
+      const oldLabel = submitBtn.textContent;
+      submitBtn.textContent = 'Repositionnement…';
+      try {
+        const r = await reprojectLayer(layer.id, payload);
+        closeModal();
+        window.__mmFitLayer && window.__mmFitLayer(layer.id);
+        toast(`${r.updatedCount} élément(s) repositionné(s)`, 'ok', 5000);
+      } catch (e) {
+        errBox.textContent = e.message || 'Impossible de repositionner la couche';
+        errBox.hidden = false;
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = oldLabel;
+      }
+    },
+  }, 'Appliquer et repositionner');
+
+  openModal({
+    title: `Repositionner / SCR — ${layer.name}`,
+    body: [
+      el('p', {
+        class: 'muted small',
+        style: 'margin-bottom:10px',
+        text: `${feats.length} élément(s) · SCR enregistré : ${currentCrs}`,
+      }),
+      el('div', { class: 'reproj-tabs' }, tabAlign, tabCrs),
+      alignPanel,
+      crsPanel,
+      errBox,
+      historyBox,
+    ],
+    footer: [
+      el('button', { class: 'btn btn-ghost', onClick: closeModal }, 'Annuler'),
+      submitBtn,
+    ],
+  });
+}
+
+function importLayerModal() {
+  if (!canEdit()) return;
+  let chosenFiles = [];
+  const fileIn = el('input', { type: 'file', accept: '.gpkg,.geojson,.json,.qgz,.qgs', multiple: true, hidden: true });
+  const dropTitle = el('span', { class: 'import-drop-title', text: 'Choisir un ou plusieurs fichiers (.gpkg, .geojson, .qgz, .qgs)' });
+  const dropSub = el('span', { class: 'import-drop-sub', text: 'ou glissez-déposez ici · max 50 Mo par fichier' });
+  const drop = el('div', { class: 'import-drop', tabindex: '0', role: 'button' }, icon('upload'), dropTitle, dropSub, fileIn);
+  const crs = buildCrsPicker();
+  const errBox = el('div', { class: 'auth-error', hidden: true });
+
+  const pickFiles = (list) => {
+    const arr = Array.from(list || []);
+    if (!arr.length) return;
+    chosenFiles = arr;
+    dropTitle.textContent = arr.length === 1 ? arr[0].name : `${arr.length} fichiers sélectionnés`;
+    const totalKb = arr.reduce((s, f) => s + f.size, 0) / 1024;
+    dropSub.textContent = `${totalKb.toFixed(1)} Ko au total`;
+    errBox.hidden = true;
+  };
+
+  drop.addEventListener('click', () => fileIn.click());
+  drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileIn.click(); } });
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('drag'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('drag'));
+  drop.addEventListener('drop', (e) => {
+    e.preventDefault();
+    drop.classList.remove('drag');
+    if (e.dataTransfer?.files?.length) pickFiles(e.dataTransfer.files);
+  });
+  fileIn.addEventListener('change', () => { if (fileIn.files?.length) pickFiles(fileIn.files); });
+
+  const submitBtn = el('button', {
+    class: 'btn btn-primary',
+    onClick: async () => {
+      if (!chosenFiles.length) { toast('Sélectionnez au moins un fichier', 'warn'); return; }
+      submitBtn.disabled = true;
+      const oldLabel = submitBtn.textContent;
+      submitBtn.textContent = 'Importation…';
+      errBox.hidden = true;
+      let totalLayers = 0;
+      let totalFeatures = 0;
+      const warnings = [];
+      try {
+        const chosenCrs = crs.getCrs();
+        for (const f of chosenFiles) {
+          const qs = new URLSearchParams({ filename: f.name });
+          if (chosenCrs) qs.set('crs', chosenCrs);
+          const res = await api.postRaw(`/api/projects/${state.project.id}/import?` + qs.toString(), f);
+          const r = await res.json();
+          totalLayers += r.stats.layers;
+          totalFeatures += r.stats.features;
+          if (r.warnings?.length) warnings.push(...r.warnings);
+        }
+        await loadSnapshot();
+        closeModal();
+        toast(`Import réussi : ${totalLayers} couche(s), ${totalFeatures} élément(s)`, 'ok', 5000);
+        if (warnings.length) toast(warnings[0], 'warn', 7000);
+      } catch (e) {
+        errBox.textContent = e.message || 'Échec de l\'import';
+        errBox.hidden = false;
+        if (e.data?.needsCrs) crs.sel.focus();
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = oldLabel;
+      }
+    },
+  }, 'Importer dans le projet');
+
+  openModal({
+    title: 'Importer des couches QGIS / GeoPackage / GeoJSON',
+    body: [
+      drop,
+      crs.wrap,
+      errBox,
+      el('div', { class: 'import-hint' },
+        el('b', { text: 'Formats supportés : ' }),
+        el('b', { text: '.gpkg' }),
+        ' (GeoPackage), ',
+        el('b', { text: '.geojson' }),
+        ' et ',
+        el('b', { text: '.qgz / .qgs' }),
+        '. La reprojection vers WGS84 est automatique si le SCR est présent dans le fichier ; sinon, choisissez la projection d\'origine ci-dessus (ex. EPSG:2154 Lambert-93).',
+      ),
+    ],
+    footer: [
+      el('button', { class: 'btn btn-ghost', onClick: closeModal }, 'Annuler'),
+      submitBtn,
     ],
   });
 }

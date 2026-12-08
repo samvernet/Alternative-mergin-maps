@@ -170,6 +170,9 @@ function applyRemote(type, { payload, actorId }) {
       if (payload.featureIds?.includes(state.selectedId)) emit('feature:closed', { reason: 'deleted' });
       emit('layers'); emit('features');
       break;
+    case 'layer:reprojected':
+      loadSnapshot().catch(() => {});
+      break;
     case 'feature:created':
       if (!featureById(payload.feature.id)) state.features.push(payload.feature);
       emit('features', { changed: payload.feature });
@@ -514,6 +517,16 @@ export async function deleteLayer(id) {
   ensureActiveLayer();
   emit('layers'); emit('features');
   queue({ type: 'layer:delete', id });
+}
+
+export async function getReprojectHistory(id) {
+  return api.get(`/api/layers/${mapId(id)}/reproject-history`);
+}
+
+export async function reprojectLayer(id, payload) {
+  const r = await api.post(`/api/layers/${mapId(id)}/reproject`, payload);
+  await loadSnapshot();
+  return r;
 }
 
 export function setTool(tool) {

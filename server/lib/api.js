@@ -1,12 +1,14 @@
 // API REST + SSE : auth, projets, collaboration, couches, features, photos.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import {
-  getDb, scheduleSave, init, findUserByName, findUserById, projectById,
+  DATA_DIR, getDb, scheduleSave, init, findUserByName, findUserById, projectById,
   collab, collabsOf, layersOf, featuresOf, featureById, layerById, logActivity,
 } from './db.js';
 import { id, token as newToken, now, json, err, readJson, readBody, sanitizeFilename, extFromBuffer } from './util.js';
 import { broadcast, subscribe, sseHeaders, setPresence, dropPresence, presenceOf } from './sse.js';
+import { parseImportFile, reprojectLayerGeometries, resolveCrsCode } from './importer.js';
 
 const ROLE_RANK = { viewer: 1, editor: 2, owner: 3 };
 const FIELD_TYPES = ['text', 'longtext', 'number', 'date', 'choice', 'boolean'];
@@ -306,6 +308,148 @@ on('POST', '/api/projects', h(async (req, res) => {
   json(res, 201, { project: { ...project, role: 'owner' } });
 }));
 
+const IMPORT_LIMIT = 50 * 1024 * 1024;
+const MAX_IMPORT_FEATURES = 15000;
+
+function applyImportedData(project, user, parsed, shouldBroadcast) {
+  const db = getDb();
+  const createdLayers = [];
+  let totalFeatures = 0;
+
+  for (const item of parsed.layers) {
+    const geometry = GEOMETRIES.includes(item.geometry) ? item.geometry : 'point';
+    const layer = {
+      id: id('l'),
+      projectId: project.id,
+      name: String(item.name || 'Couche importée').trim().slice(0, 60) || 'Couche importée',
+      geometry,
+      crs: item.crs || 'EPSG:4326',
+      style: sanitizeStyle(item.style, geometry),
+      fields: sanitizeFields(item.fields),
+      createdAt: now(),
+      createdBy: user.id,
+    };
+    db.layers.push(layer);
+
+    let layerFeatCount = 0;
+    for (const rf of item.features || []) {
+      if (totalFeatures >= MAX_IMPORT_FEATURES) break;
+      try {
+        const geometryObj = sanitizeGeometry(rf.geometry, layer.geometry);
+        const properties = sanitizeProperties(rf.properties, layer.fields);
+        const f = {
+          id: id('f'),
+          projectId: project.id,
+          layerId: layer.id,
+          geometry: geometryObj,
+          properties,
+          version: 1,
+          createdBy: user.id,
+          updatedBy: user.id,
+          createdAt: now(),
+          updatedAt: now(),
+          clientId: null,
+        };
+        db.features.push(f);
+        layerFeatCount++;
+        totalFeatures++;
+        if (shouldBroadcast) {
+          broadcast(project.id, 'feature:created', { feature: featureOut(f) }, user.id);
+        }
+      } catch {
+        // Ignorer une géométrie invalide isolée sans faire échouer tout l'import
+      }
+    }
+
+    const act = logActivity({
+      projectId: project.id,
+      userId: user.id,
+      action: 'layer:created',
+      label: layerFeatCount ? `${layer.name} (${layerFeatCount} élém.)` : layer.name,
+    });
+    const outLayer = layerOut(layer);
+    createdLayers.push(outLayer);
+    if (shouldBroadcast) {
+      broadcast(project.id, 'layer:created', { layer: outLayer, activity: act }, user.id);
+    }
+  }
+
+  return { layers: createdLayers, totalFeatures };
+}
+
+on('POST', '/api/projects/import', h(async (req, res) => {
+  const user = auth(req);
+  const url = new URL(req.url, 'http://x');
+  const filename = url.searchParams.get('filename') || 'import.geojson';
+  const sourceCrs = url.searchParams.get('crs') || null;
+  const buf = await readBody(req, IMPORT_LIMIT);
+  if (!buf.length) throw new HttpError(400, 'Fichier vide');
+
+  let parsed;
+  try {
+    parsed = await parseImportFile(filename, buf, sourceCrs);
+  } catch (e) {
+    if (e?.needsCrs) {
+      return json(res, 400, { error: e.message, needsCrs: true, sample: e.sample });
+    }
+    throw new HttpError(400, e.message || 'Fichier invalide');
+  }
+
+  const customName = String(url.searchParams.get('name') || '').trim().slice(0, 80);
+  const projectName = customName || parsed.projectName || 'Projet importé';
+  const project = {
+    id: id('p'),
+    name: projectName,
+    description: `Importé depuis ${String(filename).slice(0, 120)}`,
+    ownerId: user.id,
+    inviteCode: Math.random().toString(36).slice(2, 8).toUpperCase(),
+    createdAt: now(),
+    updatedAt: now(),
+  };
+
+  const db = getDb();
+  db.projects.push(project);
+  db.collaborators.push({ projectId: project.id, userId: user.id, role: 'owner', addedAt: now() });
+  logActivity({ projectId: project.id, userId: user.id, action: 'project:created', label: project.name });
+
+  const { layers, totalFeatures } = applyImportedData(project, user, parsed, false);
+  scheduleSave();
+  json(res, 201, {
+    projectId: project.id,
+    name: project.name,
+    stats: { layers: layers.length, features: totalFeatures },
+    warnings: parsed.warnings || [],
+  });
+}));
+
+on('POST', '/api/projects/:id/import', h(async (req, res, p) => {
+  const user = auth(req);
+  const { project } = requireProject(user, p.id, 'editor');
+  const url = new URL(req.url, 'http://x');
+  const filename = url.searchParams.get('filename') || 'import.geojson';
+  const sourceCrs = url.searchParams.get('crs') || null;
+  const buf = await readBody(req, IMPORT_LIMIT);
+  if (!buf.length) throw new HttpError(400, 'Fichier vide');
+
+  let parsed;
+  try {
+    parsed = await parseImportFile(filename, buf, sourceCrs);
+  } catch (e) {
+    if (e?.needsCrs) {
+      return json(res, 400, { error: e.message, needsCrs: true, sample: e.sample });
+    }
+    throw new HttpError(400, e.message || 'Fichier invalide');
+  }
+
+  const { layers, totalFeatures } = applyImportedData(project, user, parsed, true);
+  touchProject(project);
+  json(res, 201, {
+    layers,
+    stats: { layers: layers.length, features: totalFeatures },
+    warnings: parsed.warnings || [],
+  });
+}));
+
 on('GET', '/api/projects/:id/snapshot', h(async (req, res, p) => {
   const user = auth(req);
   const { project, role } = requireProject(user, p.id);
@@ -453,6 +597,166 @@ on('PATCH', '/api/layers/:id', h(async (req, res, p) => {
   touchProject(project);
   broadcast(project.id, 'layer:updated', { layer: layerOut(layer), activity: act }, user.id);
   json(res, 200, { layer: layerOut(layer) });
+}));
+
+const REPROJECT_HISTORY_DIR = path.join(DATA_DIR, 'reproject-history');
+
+function reprojectHistoryPath(layerId) {
+  return path.join(REPROJECT_HISTORY_DIR, `${sanitizeFilename(layerId)}.json`);
+}
+
+function readReprojectHistory(layerId) {
+  try {
+    const p = reprojectHistoryPath(layerId);
+    if (!fs.existsSync(p)) return null;
+    return JSON.parse(fs.readFileSync(p, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function writeReprojectHistory(layerId, hist) {
+  fs.mkdirSync(REPROJECT_HISTORY_DIR, { recursive: true });
+  const p = reprojectHistoryPath(layerId);
+  const tmp = `${p}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(hist));
+  fs.renameSync(tmp, p);
+}
+
+on('GET', '/api/layers/:id/reproject-history', h(async (req, res, p) => {
+  const user = auth(req);
+  const layer = layerById(p.id);
+  if (!layer) throw new HttpError(404, 'Couche introuvable');
+  requireProject(user, layer.projectId, 'viewer');
+  const hist = readReprojectHistory(layer.id);
+  json(res, 200, {
+    hasOriginal: !!hist?.original?.geometries?.length,
+    hasPrevious: !!hist?.previous?.geometries?.length,
+    originalCrs: hist?.original?.crs || null,
+    previousCrs: hist?.previous?.crs || null,
+  });
+}));
+
+on('POST', '/api/layers/:id/reproject', h(async (req, res, p) => {
+  const user = auth(req);
+  const layer = layerById(p.id);
+  if (!layer) throw new HttpError(404, 'Couche introuvable');
+  const { project } = requireProject(user, layer.projectId, 'editor');
+  const b = await readJson(req);
+
+  const feats = featuresOf(project.id).filter((f) => f.layerId === layer.id);
+  const currentSnapshot = {
+    crs: layer.crs || 'EPSG:4326',
+    geometries: feats.map((f) => ({ id: f.id, geometry: f.geometry })),
+  };
+
+  if (b.action === 'undo' || b.action === 'restore_original') {
+    const hist = readReprojectHistory(layer.id);
+    const snap = b.action === 'undo' ? hist?.previous : hist?.original;
+    if (!snap || !Array.isArray(snap.geometries) || !snap.geometries.length) {
+      throw new HttpError(404, 'Aucune position précédente enregistrée pour cette couche');
+    }
+    const byId = new Map(snap.geometries.map((g) => [g.id, g.geometry]));
+    let restored = 0;
+    for (const f of feats) {
+      const g = byId.get(f.id);
+      if (g) {
+        f.geometry = g;
+        f.version++;
+        f.updatedAt = now();
+        f.updatedBy = user.id;
+        restored++;
+      }
+    }
+    layer.crs = snap.crs || 'EPSG:4326';
+    writeReprojectHistory(layer.id, {
+      original: hist.original || currentSnapshot,
+      previous: b.action === 'undo' ? null : currentSnapshot,
+    });
+    const act = logActivity({
+      projectId: project.id,
+      userId: user.id,
+      action: 'layer:reprojected',
+      label: `${layer.name} (restauration)`,
+    });
+    touchProject(project);
+    broadcast(project.id, 'layer:reprojected', { layer: layerOut(layer), activity: act }, user.id);
+    const nextHist = readReprojectHistory(layer.id);
+    json(res, 200, {
+      layer: layerOut(layer),
+      updatedCount: restored,
+      hasPrevious: !!nextHist?.previous?.geometries?.length,
+      hasOriginal: !!nextHist?.original?.geometries?.length,
+    });
+    return;
+  }
+
+  const mode = b.mode === 'align' || b.targetX !== undefined || b.targetY !== undefined || (!b.fromCrs && !b.toCrs)
+    ? 'align'
+    : 'crs';
+
+  let newGeoms;
+  try {
+    if (mode === 'align') {
+      newGeoms = reprojectLayerGeometries(feats, {
+        mode: 'align',
+        sourcePoint: b.sourcePoint,
+        targetX: b.targetX,
+        targetY: b.targetY,
+        targetCrs: b.targetCrs || 'EPSG:4326',
+        offsetX: b.offsetX,
+        offsetY: b.offsetY,
+      });
+    } else {
+      const fromCrs = String(b.fromCrs || layer.crs || 'EPSG:4326').trim();
+      const toCrs = String(b.toCrs || 'EPSG:4326').trim();
+      newGeoms = reprojectLayerGeometries(feats, {
+        mode: 'crs',
+        fromCrs,
+        toCrs,
+        offsetX: b.offsetX,
+        offsetY: b.offsetY,
+      });
+    }
+  } catch (e) {
+    throw new HttpError(400, e.message || 'Impossible de repositionner la couche');
+  }
+
+  const existingHist = readReprojectHistory(layer.id);
+  writeReprojectHistory(layer.id, {
+    original: existingHist?.original || currentSnapshot,
+    previous: currentSnapshot,
+  });
+
+  feats.forEach((f, idx) => {
+    f.geometry = newGeoms[idx];
+    f.version++;
+    f.updatedAt = now();
+    f.updatedBy = user.id;
+  });
+
+  if (mode === 'crs') {
+    const nextCrs = resolveCrsCode(b.toCrs) || layer.crs || 'EPSG:4326';
+    layer.crs = nextCrs;
+  } else if (!layer.crs) {
+    layer.crs = 'EPSG:4326';
+  }
+
+  const labelDetail = mode === 'crs' ? `${layer.name} (${layer.crs})` : `${layer.name} (recalage)`;
+  const act = logActivity({
+    projectId: project.id,
+    userId: user.id,
+    action: 'layer:reprojected',
+    label: labelDetail,
+  });
+  touchProject(project);
+  broadcast(project.id, 'layer:reprojected', { layer: layerOut(layer), activity: act }, user.id);
+  json(res, 200, {
+    layer: layerOut(layer),
+    updatedCount: feats.length,
+    hasPrevious: true,
+    hasOriginal: true,
+  });
 }));
 
 on('DELETE', '/api/layers/:id', h(async (req, res, p) => {
