@@ -2,12 +2,12 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { init, ROOT, UPLOADS_DIR, flushSync } from './lib/db.js';
+import { init, ROOT, flushAll, isPostgres, loadPhotoBlob } from './lib/db.js';
 import { matchRoute } from './lib/api.js';
 import { handleTile } from './lib/tiles.js';
 import { err } from './lib/util.js';
 
-init();
+await init();
 
 // Le serveur ne doit JAMAIS mourir d'une erreur isolée (démo interactive).
 process.on('uncaughtException', (e) => console.error('[fatal|uncaught]', e && e.stack || e));
@@ -97,20 +97,29 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // Photos uploadées
+    // Photos uploadées (disque cache ou PostgreSQL)
     if (pathname.startsWith('/uploads/') && req.method === 'GET') {
       const name = path.basename(pathname);
       if (!/^[a-zA-Z0-9._-]+\.(png|jpg|jpeg|webp|gif)$/.test(name)) { notFound(res); return; }
-      const file = path.join(UPLOADS_DIR, name);
-      if (!file.startsWith(UPLOADS_DIR)) { notFound(res); return; }
-      sendFile(res, file, true);
+      const blob = await loadPhotoBlob(name);
+      if (!blob) { notFound(res); return; }
+      if (blob.localPath) {
+        sendFile(res, blob.localPath, true);
+      } else {
+        res.writeHead(200, {
+          'Content-Type': blob.mime,
+          'Content-Length': blob.buffer.length,
+          'Cache-Control': 'public, max-age=3600',
+        });
+        res.end(blob.buffer);
+      }
       return;
     }
 
     // API
     if (pathname === '/api/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, at: Date.now() }));
+      res.end(JSON.stringify({ ok: true, storage: isPostgres() ? 'postgres' : 'file', at: Date.now() }));
       return;
     }
     if (pathname.startsWith('/api/')) {
@@ -147,4 +156,9 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`Mergin Maps Clone — http://localhost:${PORT}`);
 });
 
-process.on('SIGTERM', () => { flushSync(); server.close(() => process.exit(0)); });
+async function shutdown() {
+  await flushAll();
+  server.close(() => process.exit(0));
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

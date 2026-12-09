@@ -14,5 +14,10 @@ npm-debug.log*
 .idea/
 .vscode/
 
+# Variables d'environnement (ne JAMAIS publier de secrets)
+.env
+.env.local
+.env.*.local
+
 # Temporaire
 *.tmp

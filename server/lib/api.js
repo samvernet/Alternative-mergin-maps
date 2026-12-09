@@ -1,10 +1,9 @@
 // API REST + SSE : auth, projets, collaboration, couches, features, photos.
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import {
-  DATA_DIR, getDb, scheduleSave, init, findUserByName, findUserById, projectById,
+  getDb, scheduleSave, findUserByName, findUserById, projectById,
   collab, collabsOf, layersOf, featuresOf, featureById, layerById, logActivity,
+  savePhotoBlob, deletePhotoBlob, readReprojectHistoryDb, writeReprojectHistoryDb,
 } from './db.js';
 import { id, token as newToken, now, json, err, readJson, readBody, sanitizeFilename, extFromBuffer } from './util.js';
 import { broadcast, subscribe, sseHeaders, setPresence, dropPresence, presenceOf } from './sse.js';
@@ -482,7 +481,7 @@ on('DELETE', '/api/projects/:id', h(async (req, res, p) => {
   const layerIds = new Set(db.layers.filter((l) => l.projectId === project.id).map((l) => l.id));
   const featureIds = new Set(db.features.filter((f) => f.projectId === project.id).map((f) => f.id));
   for (const ph of db.photos.filter((x) => featureIds.has(x.featureId))) {
-    fs.promises.unlink(ph.path).catch(() => {});
+    deletePhotoBlob(ph.filename).catch(() => {});
   }
   db.projects = db.projects.filter((x) => x.id !== project.id);
   db.collaborators = db.collaborators.filter((x) => x.projectId !== project.id);
@@ -603,36 +602,12 @@ on('PATCH', '/api/layers/:id', h(async (req, res, p) => {
   json(res, 200, { layer: layerOut(layer) });
 }));
 
-const REPROJECT_HISTORY_DIR = path.join(DATA_DIR, 'reproject-history');
-
-function reprojectHistoryPath(layerId) {
-  return path.join(REPROJECT_HISTORY_DIR, `${sanitizeFilename(layerId)}.json`);
-}
-
-function readReprojectHistory(layerId) {
-  try {
-    const p = reprojectHistoryPath(layerId);
-    if (!fs.existsSync(p)) return null;
-    return JSON.parse(fs.readFileSync(p, 'utf8'));
-  } catch {
-    return null;
-  }
-}
-
-function writeReprojectHistory(layerId, hist) {
-  fs.mkdirSync(REPROJECT_HISTORY_DIR, { recursive: true });
-  const p = reprojectHistoryPath(layerId);
-  const tmp = `${p}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(hist));
-  fs.renameSync(tmp, p);
-}
-
 on('GET', '/api/layers/:id/reproject-history', h(async (req, res, p) => {
   const user = auth(req);
   const layer = layerById(p.id);
   if (!layer) throw new HttpError(404, 'Couche introuvable');
   requireProject(user, layer.projectId, 'viewer');
-  const hist = readReprojectHistory(layer.id);
+  const hist = await readReprojectHistoryDb(layer.id);
   json(res, 200, {
     hasOriginal: !!hist?.original?.geometries?.length,
     hasPrevious: !!hist?.previous?.geometries?.length,
@@ -655,7 +630,7 @@ on('POST', '/api/layers/:id/reproject', h(async (req, res, p) => {
   };
 
   if (b.action === 'undo' || b.action === 'restore_original') {
-    const hist = readReprojectHistory(layer.id);
+    const hist = await readReprojectHistoryDb(layer.id);
     const snap = b.action === 'undo' ? hist?.previous : hist?.original;
     if (!snap || !Array.isArray(snap.geometries) || !snap.geometries.length) {
       throw new HttpError(404, 'Aucune position précédente enregistrée pour cette couche');
@@ -673,7 +648,7 @@ on('POST', '/api/layers/:id/reproject', h(async (req, res, p) => {
       }
     }
     layer.crs = snap.crs || 'EPSG:4326';
-    writeReprojectHistory(layer.id, {
+    await writeReprojectHistoryDb(layer.id, {
       original: hist.original || currentSnapshot,
       previous: b.action === 'undo' ? null : currentSnapshot,
     });
@@ -685,7 +660,7 @@ on('POST', '/api/layers/:id/reproject', h(async (req, res, p) => {
     });
     touchProject(project);
     broadcast(project.id, 'layer:reprojected', { layer: layerOut(layer), activity: act }, user.id);
-    const nextHist = readReprojectHistory(layer.id);
+    const nextHist = await readReprojectHistoryDb(layer.id);
     json(res, 200, {
       layer: layerOut(layer),
       updatedCount: restored,
@@ -726,8 +701,8 @@ on('POST', '/api/layers/:id/reproject', h(async (req, res, p) => {
     throw new HttpError(400, e.message || 'Impossible de repositionner la couche');
   }
 
-  const existingHist = readReprojectHistory(layer.id);
-  writeReprojectHistory(layer.id, {
+  const existingHist = await readReprojectHistoryDb(layer.id);
+  await writeReprojectHistoryDb(layer.id, {
     original: existingHist?.original || currentSnapshot,
     previous: currentSnapshot,
   });
@@ -771,7 +746,7 @@ on('DELETE', '/api/layers/:id', h(async (req, res, p) => {
   const feats = featuresOf(project.id).filter((f) => f.layerId === layer.id);
   const db = getDb();
   for (const f of feats) {
-    for (const ph of db.photos.filter((x) => x.featureId === f.id)) fs.promises.unlink(ph.path).catch(() => {});
+    for (const ph of db.photos.filter((x) => x.featureId === f.id)) deletePhotoBlob(ph.filename).catch(() => {});
   }
   const fids = new Set(feats.map((f) => f.id));
   db.features = db.features.filter((f) => f.layerId !== layer.id);
@@ -843,7 +818,7 @@ on('DELETE', '/api/features/:id', h(async (req, res, p) => {
   const { project } = requireProject(user, f.projectId, 'editor');
   const layer = layerById(f.layerId);
   const db = getDb();
-  for (const ph of db.photos.filter((x) => x.featureId === f.id)) fs.promises.unlink(ph.path).catch(() => {});
+  for (const ph of db.photos.filter((x) => x.featureId === f.id)) deletePhotoBlob(ph.filename).catch(() => {});
   db.photos = db.photos.filter((x) => x.featureId !== f.id);
   db.features = db.features.filter((x) => x.id !== f.id);
   const act = logActivity({ projectId: project.id, userId: user.id, action: 'feature:deleted', label: layer ? layer.name : '?', targetId: f.id });
@@ -868,7 +843,7 @@ on('POST', '/api/features/:id/photos', h(async (req, res, p) => {
   const ext = extFromBuffer(buf);
   if (!ext) throw new HttpError(400, 'Format d\'image non supporté (JPEG, PNG, WebP, GIF)');
   const filename = id('ph') + '.' + ext;
-  await fs.promises.writeFile(`${(await import('./db.js')).UPLOADS_DIR}/${filename}`, buf);
+  await savePhotoBlob(filename, buf, ext);
   const photo = { id: id('ph'), featureId: f.id, filename, original, createdAt: now(), userId: user.id };
   getDb().photos.push(photo);
   f.version++;
@@ -889,7 +864,7 @@ on('DELETE', '/api/features/:id/photos/:photoId', h(async (req, res, p) => {
   const db = getDb();
   const photo = db.photos.find((x) => x.id === p.photoId && x.featureId === f.id);
   if (!photo) throw new HttpError(404, 'Photo introuvable');
-  fs.promises.unlink(photo.path || `${(await import('./db.js')).UPLOADS_DIR}/${photo.filename}`).catch(() => {});
+  await deletePhotoBlob(photo.filename);
   db.photos = db.photos.filter((x) => x.id !== photo.id);
   f.version++;
   f.updatedAt = now();
