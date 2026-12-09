@@ -4,7 +4,7 @@ import path from 'node:path';
 import { TILE_CACHE_DIR } from './db.js';
 
 const UPSTREAM = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-const UA = 'MerginMapsClone/1.0 (educational demo; local)';
+const UA = 'DataMaps/1.0 (collaborative gis web app)';
 const memCache = new Map(); // "z/x/y" -> Buffer
 const MEM_MAX = 300;
 const inflight = new Map();

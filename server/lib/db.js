@@ -49,8 +49,22 @@ function featureSig(f) {
   return `${f.version || 0}:${f.updatedAt || 0}:${!!f.isUpdated}`;
 }
 
+function cleanDatabaseUrl(raw) {
+  let s = String(raw || '').trim();
+  if (/^DATABASE_URL\s*=/i.test(s)) s = s.slice(s.indexOf('=') + 1).trim();
+  if (/^psql\s+/i.test(s)) s = s.replace(/^psql\s+/i, '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
 function buildPgConfig(rawUrl) {
-  const u = new URL(rawUrl);
+  const cleaned = cleanDatabaseUrl(rawUrl);
+  const u = new URL(cleaned);
+  if (!u.password || /^[*•]+$/.test(u.password)) {
+    throw new Error('DATABASE_URL contient un mot de passe masqué (****) ou vide. Cliquez sur "Show password" ou "Copy" dans Neon puis recollez l\'URL complète dans Render.');
+  }
   const sslmode = (u.searchParams.get('sslmode') || '').toLowerCase();
   const isLocal = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
   u.searchParams.delete('sslmode');
@@ -170,7 +184,14 @@ export async function init() {
   if (dbUrl) {
     pool = new Pool(buildPgConfig(dbUrl));
     pool.on('error', (e) => console.error('[pg pool]', e.message));
-    await ensurePgSchema();
+    try {
+      await ensurePgSchema();
+    } catch (e) {
+      if (e && e.code === '28P01') {
+        console.error('[db|pg] Authentification refusée par Neon (28P01) : vérifiez que le mot de passe dans DATABASE_URL sur Render correspond exactement à celui du rôle neondb_owner dans Neon (Connect -> Show password ou Roles -> Reset password).');
+      }
+      throw e;
+    }
 
     const colRes = await pool.query('SELECT name, data FROM mm_collections');
     const featRes = await pool.query('SELECT id, data FROM mm_features');

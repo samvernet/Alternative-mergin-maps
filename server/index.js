@@ -153,7 +153,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Mergin Maps Clone — http://localhost:${PORT}`);
+  console.log(`Data maps — http://localhost:${PORT}`);
 });
 
 async function shutdown() {
