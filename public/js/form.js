@@ -119,6 +119,7 @@ export function close(force = false) {
 function revealPanel() {
   const sp = document.getElementById('side-panel');
   sp?.classList.remove('collapsed');
+  sp?.classList.add('editing-feature');
   document.getElementById('panel-fab')?.classList.remove('open');
 }
 
@@ -134,6 +135,7 @@ function doClose() {
   draft = null;
   conflict = null;
   root.classList.add('hidden');
+  document.getElementById('side-panel')?.classList.remove('editing-feature');
   document.querySelector('.panel-tabs')?.classList.remove('hidden');
   const active = document.querySelector('.panel-tab.active')?.dataset.panel || 'layers';
   document.getElementById('panel-layers')?.classList.toggle('hidden', active !== 'layers');
