@@ -62,6 +62,7 @@ async function request(method, path, body, raw = false) {
 
 export const api = {
   get: (p) => request('GET', p),
+  getRaw: (p) => request('GET', p, undefined, true),
   post: (p, b) => request('POST', p, b),
   patch: (p, b) => request('PATCH', p, b),
   del: (p, b) => request('DELETE', p, b),

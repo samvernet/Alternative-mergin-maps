@@ -48,7 +48,13 @@ export function initEditor() {
 
   document.getElementById('btn-add-layer').addEventListener('click', () => layerModal(null));
   document.getElementById('btn-import-layer').addEventListener('click', importLayerModal);
+  document.getElementById('btn-export-sig')?.addEventListener('click', () => exportSigModal());
+  document.getElementById('btn-export-layers')?.addEventListener('click', () => exportSigModal());
   document.getElementById('btn-share').addEventListener('click', shareModal);
+  document.getElementById('menu-export-sig')?.addEventListener('click', () => {
+    document.getElementById('project-menu').hidden = true;
+    exportSigModal();
+  });
   document.getElementById('menu-activity-mobile').addEventListener('click', () => {
     showPanel('activity');
     document.getElementById('project-menu').hidden = true;
@@ -1076,6 +1082,117 @@ function settingsModal() {
           } catch (e) { toast(e.message, 'err'); }
         },
       }, 'Enregistrer'),
+    ],
+  });
+}
+
+// --- Export SIG (GeoPackage) & Excel -------------------------------------------
+
+async function downloadExportFile(endpoint, fallbackName, btn) {
+  const prev = btn.innerHTML;
+  btn.disabled = true;
+  btn.textContent = 'Génération…';
+  try {
+    const res = await api.getRaw(endpoint);
+    const blob = await res.blob();
+    const cd = res.headers.get('content-disposition') || '';
+    const m = /filename="([^"]+)"/i.exec(cd);
+    const filename = m ? m[1] : fallbackName;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast(`Export téléchargé : ${filename}`, 'ok');
+  } catch (e) {
+    toast(e.message || 'Échec de l\'export', 'err');
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = prev;
+  }
+}
+
+function exportSigModal() {
+  if (!state.layers.length) {
+    toast('Aucune couche à exporter dans ce projet', 'warn');
+    return;
+  }
+
+  const layerSel = el('select', {},
+    el('option', { value: '', text: `Toutes les couches du projet (${state.layers.length})` }),
+    ...state.layers.map((l) => {
+      const cnt = featuresOfLayer(l.id).length;
+      return el('option', { value: l.id, text: `${l.name} (${cnt} élément${cnt > 1 ? 's' : ''})` });
+    }),
+  );
+
+  const crsOpts = [
+    ['EPSG:4326', 'EPSG:4326 — WGS 84 (GPS / défaut QGIS)'],
+    ['EPSG:2154', 'EPSG:2154 — RGF93 / Lambert-93 (France)'],
+    ['EPSG:27563', 'EPSG:27563 — Lambert III Sud (NTF)'],
+    ['EPSG:3943', 'EPSG:3943 — RGF93 / CC43 (Var / PACA)'],
+    ['EPSG:3857', 'EPSG:3857 — Web Mercator'],
+  ];
+  const crsSel = el('select', {},
+    ...crsOpts.map(([v, label]) => el('option', { value: v, text: label })),
+  );
+
+  const statsBox = el('div', { class: 'import-hint' });
+  const renderStats = () => {
+    const lid = layerSel.value;
+    const feats = lid ? featuresOfLayer(lid) : state.features;
+    const polys = feats.filter((f) => f.geometry?.type === 'Polygon');
+    const upd = polys.filter((f) => !!f.isUpdated).length;
+    statsBox.innerHTML = '';
+    statsBox.append(
+      el('b', { text: `${feats.length} élément(s)` }),
+      document.createTextNode(polys.length ? ` dont ${upd} / ${polys.length} polygone(s) marqué(s) « Mis à jour ». ` : '. '),
+      document.createTextNode('La colonne '),
+      el('b', { text: 'mis_a_jour' }),
+      document.createTextNode(' (Oui/Non, auteur et date) est incluse dans les deux formats.'),
+    );
+    if (lid) {
+      const l = layerById(lid);
+      if (l?.crs && [...crsSel.options].some((o) => o.value === l.crs)) crsSel.value = l.crs;
+    }
+  };
+  layerSel.addEventListener('change', renderStats);
+  renderStats();
+
+  const btnGpkg = el('button', {
+    class: 'btn btn-primary btn-block',
+    type: 'button',
+    onClick: () => {
+      const qs = new URLSearchParams({ crs: crsSel.value });
+      if (layerSel.value) qs.set('layerId', layerSel.value);
+      downloadExportFile(`/api/projects/${state.project.id}/export/gpkg?${qs.toString()}`, 'export-sig.gpkg', btnGpkg);
+    },
+  }, icon('download'), ' Export SIG (.gpkg GeoPackage)');
+
+  const btnXlsx = el('button', {
+    class: 'btn btn-soft btn-block',
+    type: 'button',
+    onClick: () => {
+      const qs = new URLSearchParams();
+      if (layerSel.value) qs.set('layerId', layerSel.value);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      downloadExportFile(`/api/projects/${state.project.id}/export/xlsx${suffix}`, 'recensement.xlsx', btnXlsx);
+    },
+  }, icon('download'), ' Export Excel (.xlsx)');
+
+  openModal({
+    title: 'Export SIG & Excel du recensement',
+    body: [
+      el('label', { class: 'field' }, el('span', { text: 'Couches à exporter' }), layerSel),
+      el('label', { class: 'field' }, el('span', { text: 'Projection du GeoPackage (.gpkg)' }), crsSel),
+      statsBox,
+      el('div', { class: 'export-actions' }, btnGpkg, btnXlsx),
+    ],
+    footer: [
+      el('button', { class: 'btn btn-ghost', onClick: closeModal }, 'Fermer'),
     ],
   });
 }

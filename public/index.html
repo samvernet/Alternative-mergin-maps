@@ -7,7 +7,7 @@
   <title>Data maps — Collecte de données collaborative</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%230d9488' d='M16 2a11 11 0 0 0-11 11c0 8.2 11 17 11 17s11-8.8 11-17A11 11 0 0 0 16 2z'/%3E%3Ccircle cx='16' cy='13' r='4.5' fill='white'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/vendor/leaflet.css">
-  <link rel="stylesheet" href="/css/app.css?v=5">
+  <link rel="stylesheet" href="/css/app.css?v=6">
 </head>
 <body>
 
@@ -39,6 +39,7 @@
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="1.9"/></symbol>
   <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.9"/><circle cx="8.5" cy="10" r="1.8" fill="currentColor"/><path d="M4 17l5-5 3.5 3.5L16 13l4 4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></symbol>
   <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></symbol>
   <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.9"/><circle cx="12" cy="12" r="3.5" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
 </svg>
 
@@ -193,10 +194,12 @@
         <span id="sync-label">Synchronisé</span>
       </div>
       <div class="presence" id="presence" title="Collaborateurs en ligne"></div>
+      <button class="btn btn-white" id="btn-export-sig" title="Export SIG (.gpkg) et Excel (.xlsx)"><svg class="icon"><use href="#i-download"/></svg><span class="btn-label">Export SIG</span></button>
       <button class="btn btn-white" id="btn-share"><svg class="icon"><use href="#i-share"/></svg><span class="btn-label">Partager</span></button>
       <div class="menu-wrap">
         <button class="icon-btn on-map" id="btn-menu" title="Menu"><svg class="icon"><use href="#i-dots"/></svg></button>
         <div class="menu" id="project-menu" hidden>
+          <button class="menu-item" id="menu-export-sig"><svg class="icon"><use href="#i-download"/></svg> Export SIG (.gpkg / Excel)</button>
           <button class="menu-item" id="menu-settings"><svg class="icon"><use href="#i-edit"/></svg> Paramètres du projet</button>
           <button class="menu-item" id="menu-activity-mobile"><svg class="icon"><use href="#i-activity"/></svg> Activité</button>
           <button class="menu-item danger" id="menu-delete"><svg class="icon"><use href="#i-trash"/></svg> Supprimer le projet</button>
@@ -233,6 +236,7 @@
       <div class="panel-section-head">
         <span class="muted small">Couches du projet</span>
         <div class="panel-section-actions">
+          <button class="btn btn-mini btn-ghost" id="btn-export-layers" title="Export SIG (.gpkg) et Excel (.xlsx)"><svg class="icon"><use href="#i-download"/></svg> Export SIG</button>
           <button class="btn btn-mini btn-ghost" id="btn-import-layer" title="Importer GeoJSON ou QGIS"><svg class="icon"><use href="#i-upload"/></svg> Importer</button>
           <button class="btn btn-mini btn-soft" id="btn-add-layer"><svg class="icon"><use href="#i-plus"/></svg> Couche</button>
         </div>

@@ -8,7 +8,7 @@ const PALETTE = ['#0d9488', '#2563eb', '#db2777', '#ea580c', '#7c3aed', '#059669
 
 // --- Projections (proj4) -----------------------------------------------------
 
-const KNOWN_CRS = {
+export const KNOWN_CRS = {
   'EPSG:4326': '+proj=longlat +datum=WGS84 +no_defs',
   'CRS:84': '+proj=longlat +datum=WGS84 +no_defs',
   'EPSG:3857': '+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs',
@@ -71,7 +71,7 @@ function normalizeCrsInput(crs) {
   return s;
 }
 
-function ensureProjDef(codeOrDef) {
+export function ensureProjDef(codeOrDef) {
   const norm = normalizeCrsInput(codeOrDef);
   if (!norm) return null;
   if (norm === 'EPSG:4326') return 'EPSG:4326';
@@ -166,7 +166,7 @@ export class ImportCrsError extends Error {
 // --- SQLite WASM singleton (pour .gpkg) --------------------------------------
 
 let sqlPromise = null;
-function getSql() {
+export function getSql() {
   if (!sqlPromise) sqlPromise = initSqlJs();
   return sqlPromise;
 }

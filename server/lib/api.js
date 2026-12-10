@@ -8,6 +8,7 @@ import {
 import { id, token as newToken, now, json, err, readJson, readBody, sanitizeFilename, extFromBuffer } from './util.js';
 import { broadcast, subscribe, sseHeaders, setPresence, dropPresence, presenceOf } from './sse.js';
 import { parseImportFile, reprojectLayerGeometries, resolveCrsCode } from './importer.js';
+import { buildGeoPackageExport, buildExcelExport, slugName } from './exporter.js';
 
 const ROLE_RANK = { viewer: 1, editor: 2, owner: 3 };
 const FIELD_TYPES = ['text', 'longtext', 'number', 'date', 'choice', 'boolean'];
@@ -457,6 +458,64 @@ on('GET', '/api/projects/:id/snapshot', h(async (req, res, p) => {
   const user = auth(req);
   const { project, role } = requireProject(user, p.id);
   json(res, 200, { ...snapshot(project), role });
+}));
+
+on('GET', '/api/projects/:id/export/gpkg', h(async (req, res, p) => {
+  const user = auth(req);
+  const { project } = requireProject(user, p.id);
+  const url = new URL(req.url, 'http://x');
+  const layerId = url.searchParams.get('layerId') || '';
+  const targetCrs = url.searchParams.get('crs') || 'EPSG:4326';
+
+  let layers = layersOf(project.id);
+  if (layerId) layers = layers.filter((l) => l.id === layerId);
+  if (!layers.length) throw new HttpError(404, 'Aucune couche à exporter');
+
+  const layerIds = new Set(layers.map((l) => l.id));
+  const features = featuresOf(project.id).filter((f) => layerIds.has(f.layerId));
+  const buf = await buildGeoPackageExport({
+    project,
+    layers,
+    features,
+    targetCrs,
+    resolveUser: (uid) => (findUserById(uid) || {}).username || uid || '',
+  });
+  const baseName = layers.length === 1 ? slugName(layers[0].name, 'couche') : slugName(project.name, 'projet');
+  res.writeHead(200, {
+    'Content-Type': 'application/geopackage+sqlite3',
+    'Content-Disposition': `attachment; filename="${baseName}.gpkg"`,
+    'Content-Length': buf.length,
+    'Cache-Control': 'no-store',
+  });
+  res.end(buf);
+}));
+
+on('GET', '/api/projects/:id/export/xlsx', h(async (req, res, p) => {
+  const user = auth(req);
+  const { project } = requireProject(user, p.id);
+  const url = new URL(req.url, 'http://x');
+  const layerId = url.searchParams.get('layerId') || '';
+
+  let layers = layersOf(project.id);
+  if (layerId) layers = layers.filter((l) => l.id === layerId);
+  if (!layers.length) throw new HttpError(404, 'Aucune couche à exporter');
+
+  const layerIds = new Set(layers.map((l) => l.id));
+  const features = featuresOf(project.id).filter((f) => layerIds.has(f.layerId));
+  const buf = await buildExcelExport({
+    project,
+    layers,
+    features,
+    resolveUser: (uid) => (findUserById(uid) || {}).username || uid || '',
+  });
+  const baseName = layers.length === 1 ? slugName(layers[0].name, 'couche') : slugName(project.name, 'projet');
+  res.writeHead(200, {
+    'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'Content-Disposition': `attachment; filename="${baseName}.xlsx"`,
+    'Content-Length': buf.length,
+    'Cache-Control': 'no-store',
+  });
+  res.end(buf);
 }));
 
 on('PATCH', '/api/projects/:id', h(async (req, res, p) => {
